@@ -92,16 +92,6 @@ public final class PylonClient implements Closeable {
         return unwrapData(raw("PATCH", path, null, jsonBody, action).getBody(), action);
     }
 
-    /**
-     * All issues in `[startTime, endTime]`, walking every cursor page. Buffers the full result in
-     * memory — use {@link #walkIssues} instead for a dataset that must not be held whole.
-     */
-    public List<Map<String, Object>> listAllIssues(Instant startTime, Instant endTime, int limit, String action) throws Exception {
-        var all = new ArrayList<Map<String, Object>>();
-        walkIssues(startTime, endTime, limit, action, all::addAll);
-        return all;
-    }
-
     /** Streams each `/issues` page to {@code consumer} instead of buffering the whole result set. */
     public void walkIssues(Instant startTime, Instant endTime, int limit, String action, Consumer<List<Map<String, Object>>> consumer) throws Exception {
         walkPages(

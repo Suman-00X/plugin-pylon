@@ -12,8 +12,7 @@ import io.kestra.core.utils.IdUtils;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Map;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -75,9 +74,7 @@ class SearchTest {
                 }
                 """)));
 
-        // Templated values nested inside subfilters must be rendered before they are sent. A `filter` map
-        // written in flow YAML is held as a JSON expression (Property.ofValue would skip rendering), so build
-        // it the same way here.
+        // A filter map from flow YAML is a JSON expression, so build it the same way to exercise rendering.
         Property<Map<String, Object>> filter = Property.ofExpression("""
             {
               "operator": "and",
@@ -244,10 +241,10 @@ class SearchTest {
         assertThat(output.getUri(), notNullValue());
         assertThat(output.getSize(), is(2L));
 
-        java.util.List<Map> rows;
-        try (var inputStream = runContext.storage().getFile(output.getUri());
-             var reader = new InputStreamReader(inputStream, StandardCharsets.UTF_8)) {
-            rows = FileSerde.readAll(reader, Map.class).collectList().block();
+        java.util.List<Object> rows;
+        try (var inputStream = runContext.storage().getFile(output.getUri())) {
+            rows = new ArrayList<>();
+            FileSerde.read(inputStream, rows::add);
         }
         assertThat(rows, hasSize(2));
     }

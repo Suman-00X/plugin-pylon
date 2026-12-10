@@ -7,8 +7,8 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
-import io.kestra.core.serializers.FileSerde;
 import io.kestra.plugin.pylon.AbstractPylon;
+import io.kestra.plugin.pylon.FetchOutput;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -19,11 +19,6 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
-import java.io.BufferedOutputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -104,7 +99,7 @@ import java.util.Map;
         )
     }
 )
-public class Search extends AbstractPylon implements RunnableTask<Search.Output> {
+public class Search extends AbstractPylon implements RunnableTask<FetchOutput> {
 
     private static final int DEFAULT_LIMIT = 100;
     private static final String ACTION = "search Pylon issues";
@@ -148,21 +143,24 @@ public class Search extends AbstractPylon implements RunnableTask<Search.Output>
 
     @Schema(
         title = "Search text",
-        description = "Fuzzy text search over issues. When combined with `filter`, issues must match both."
+        description = """
+            Fuzzy text search over issues. When combined with `filter`, issues must match both."""
     )
     @PluginProperty(group = "processing")
     private Property<String> searchText;
 
     @Schema(
         title = "Sort by",
-        description = "Field to sort results by. Issues without a breach time sort last in either direction. Leave blank for Pylon's default order."
+        description = """
+            Field to sort results by. Issues without a breach time sort last in either direction. Leave blank for Pylon's default order."""
     )
     @PluginProperty(group = "processing")
     private Property<SortField> sortBy;
 
     @Schema(
         title = "Sort order",
-        description = "Order applied to `sortBy`. Ignored when `sortBy` is not set. Defaults to DESC."
+        description = """
+            Order applied to `sortBy`. Ignored when `sortBy` is not set. Defaults to DESC."""
     )
     @Builder.Default
     @PluginProperty(group = "processing")
@@ -170,7 +168,8 @@ public class Search extends AbstractPylon implements RunnableTask<Search.Output>
 
     @Schema(
         title = "Page size",
-        description = "Number of issues fetched per page (Pylon's own `limit`). Must be between 1 and 1000. Defaults to 100."
+        description = """
+            Number of issues fetched per page (Pylon's own `limit`). Must be between 1 and 1000. Defaults to 100."""
     )
     @Builder.Default
     @PluginProperty(group = "processing")
@@ -178,65 +177,34 @@ public class Search extends AbstractPylon implements RunnableTask<Search.Output>
 
     @Schema(
         title = "Fetch type",
-        description = "FETCH returns all rows, FETCH_ONE returns the first row only, STORE streams rows to internal storage (ION), NONE returns no data. Defaults to STORE."
+        description = """
+            FETCH returns all rows, FETCH_ONE returns the first row only, STORE streams rows to internal storage (ION), NONE returns no data. Defaults to STORE."""
     )
     @Builder.Default
     @PluginProperty(group = "processing")
     private Property<FetchType> fetchType = Property.ofValue(FetchType.STORE);
 
     @Override
-    public Output run(RunContext runContext) throws Exception {
+    public FetchOutput run(RunContext runContext) throws Exception {
         var rFetchType = runContext.render(this.fetchType).as(FetchType.class).orElse(FetchType.STORE);
         var body = searchBody(runContext);
 
         runContext.logger().info("Searching Pylon issues (fetchType={})", rFetchType);
 
-        var output = Output.builder();
-
         try (var client = client(runContext)) {
-            switch (rFetchType) {
-                case FETCH_ONE -> {
-                    var page = client.firstSearchPage(body, ACTION);
-                    var first = page.data().isEmpty() ? null : page.data().getFirst();
-                    output.row(first).size(first == null ? 0L : 1L);
-                }
-                case FETCH -> {
-                    var rows = new java.util.ArrayList<Map<String, Object>>();
-                    client.walkSearch(body, ACTION, rows::addAll);
-                    output.rows(rows).size((long) rows.size());
-                }
-                case STORE -> {
-                    var tempFile = runContext.workingDir().createTempFile(".ion").toFile();
-                    var count = new long[]{0};
-                    try (var fileOutput = new BufferedOutputStream(new FileOutputStream(tempFile), FileSerde.BUFFER_SIZE)) {
-                        client.walkSearch(body, ACTION, rows -> {
-                            rows.forEach(row -> {
-                                try {
-                                    FileSerde.write(fileOutput, row);
-                                } catch (IOException e) {
-                                    throw new UncheckedIOException(e);
-                                }
-                            });
-                            count[0] += rows.size();
-                        });
-                    }
-                    output.uri(runContext.storage().putFile(tempFile)).size(count[0]);
-                }
-                case NONE -> output.size(0L);
-            }
+            return fetch(
+                runContext, rFetchType,
+                () -> client.firstSearchPage(body, ACTION),
+                consumer -> client.walkSearch(body, ACTION, consumer)
+            );
         }
-
-        return output.build();
     }
 
-    /**
-     * Builds the request body sent with every page. Pylon requires the same `sort` on each page of a
-     * cursor, so the body is built once and reused; only optional keys that are set are included.
-     */
+    // Pylon requires the same body (filter, sort) on every cursor page.
     private Map<String, Object> searchBody(RunContext runContext) throws Exception {
         var body = new LinkedHashMap<String, Object>();
 
-        Map<String, Object> rFilter = runContext.render(this.filter).asMap(String.class, Object.class);
+        var rFilter = runContext.render(this.filter).asMap(String.class, Object.class);
         if (!rFilter.isEmpty()) {
             body.put("filter", rFilter);
         }
@@ -257,21 +225,5 @@ public class Search extends AbstractPylon implements RunnableTask<Search.Output>
 
         body.put("limit", runContext.render(this.limit).as(Integer.class).orElse(DEFAULT_LIMIT));
         return body;
-    }
-
-    @Builder
-    @Getter
-    public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "First row of fetched data", description = "Only populated when fetchType is FETCH_ONE.")
-        private final Map<String, Object> row;
-
-        @Schema(title = "List of all fetched rows", description = "Only populated when fetchType is FETCH.")
-        private final java.util.List<Map<String, Object>> rows;
-
-        @Schema(title = "URI of stored results", description = "Only populated when fetchType is STORE; file is stored in internal storage using ION format.")
-        private final URI uri;
-
-        @Schema(title = "Number of issues fetched")
-        private final Long size;
     }
 }
