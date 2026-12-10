@@ -1,6 +1,6 @@
 # How to use the Pylon plugin
 
-Manage Pylon support issues (tickets) from a Kestra flow, backed by the [Pylon REST API](https://docs.usepylon.com/pylon-docs/developer/api).
+Manage Pylon support issues (tickets) and look up Pylon users from a Kestra flow, backed by the [Pylon REST API](https://docs.usepylon.com/pylon-docs/developer/api).
 
 ## Authentication
 
@@ -54,6 +54,10 @@ it without repeating it in each flow.
 - `Update` — updates an issue; only the fields you set are sent (`PATCH` semantics).
 - `Reply` — posts a customer-facing reply on an existing message thread.
 - `AddNote` — posts an internal note, not visible to the requester.
+
+### Users (`io.kestra.plugin.pylon.user`)
+
+- `Get` — fetches a single Pylon user by ID, for example to resolve an issue's assignee into a name and email.
 
 ## Triggers
 
